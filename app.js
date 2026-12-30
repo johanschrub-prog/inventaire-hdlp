@@ -215,6 +215,10 @@ function afficherArticle(){
                     onkeydown="if(event.key==='Enter'){ valider(); }">
                 </div>
             </div>
+            <button style="width: 100%; height: 45px; margin-top: 15px; background: #0a66ff; color: white; border: none; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 16px;" onclick="dicteeQuantites()">
+                🎤 Dicter les quantités
+            </button>
+            <div id="statutQuantites" style="text-align:center;font-size:13px;color:#555;margin-top:6px;"></div>
             <div style="display: flex; gap: 10px; margin-top: 20px;">
                 <button style="flex: 1; height: 45px; background: #6c757d; color: white; border: none; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 16px;" onclick="precedent()">
                     ◀ Précédent
@@ -415,3 +419,114 @@ function exportExcel(){
 }
 
 charger();
+
+// --- Dictée vocale : recherche et quantités ---
+const estIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent || "");
+let reconnaissanceVocale = null;
+
+function statutVocal(texte, id){
+    const el = document.getElementById(id || "statutVocal");
+    if(el) el.textContent = texte;
+}
+
+function ecouterUnePhrase(surTexte, idStatut){
+    if(reconnaissanceVocale){ reconnaissanceVocale.stop(); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if(!SR){
+        statutVocal("🎤 Dictée non disponible sur ce navigateur.", idStatut);
+        return;
+    }
+    const rec = new SR();
+    rec.lang = "fr-FR";
+    rec.interimResults = true;
+    rec.continuous = false;
+    reconnaissanceVocale = rec;
+    statutVocal("🎤 Écoute…", idStatut);
+    let dernierInterim = "";
+    let applique = false;
+    rec.onresult = (event) => {
+        let finalTexte = "";
+        for(let i = event.resultIndex || 0; i < event.results.length; i++){
+            const r = event.results[i];
+            if(r.isFinal) finalTexte += r[0].transcript;
+            else dernierInterim = r[0].transcript;
+        }
+        if(dernierInterim && !finalTexte) statutVocal("🎤 « " + dernierInterim.trim() + " »", idStatut);
+        if(finalTexte && !applique){
+            applique = true;
+            surTexte(finalTexte.trim());
+        }
+    };
+    rec.onerror = (event) => {
+        if(event.error !== "aborted")
+            statutVocal("🎤 Dictée interrompue (" + event.error + "), réessaie.", idStatut);
+        reconnaissanceVocale = null;
+    };
+    rec.onend = () => {
+        if(!applique && dernierInterim){
+            applique = true;
+            surTexte(dernierInterim.trim());
+        }
+        reconnaissanceVocale = null;
+    };
+    try{ rec.start(); }catch(e){ reconnaissanceVocale = null; }
+}
+
+function dicteeRecherche(){
+    if(estIPhone){
+        const champ = document.getElementById("search");
+        champ.focus();
+        statutVocal("🎤 Appuie sur le micro du clavier et dicte le produit.");
+        return;
+    }
+    ecouterUnePhrase((texte) => {
+        const champ = document.getElementById("search");
+        champ.value = texte;
+        statutVocal("🔎 Recherche : « " + texte + " »");
+        rechercher();
+    });
+}
+
+const NOMBRES_VOCAUX = { zero:0, un:1, une:1, deux:2, trois:3, quatre:4, cinq:5, six:6, sept:7, huit:8, neuf:9, dix:10, onze:11, douze:12, treize:13, quatorze:14, quinze:15, seize:16, "dix-sept":17, "dix-huit":18, "dix-neuf":19, vingt:20, trente:30, quarante:40, cinquante:50, soixante:60, cent:100 };
+
+function nombresDictes(texte){
+    const normalise = texte.toLowerCase().replace(/,/g, ".");
+    const trouves = [];
+    const regex = /(\d+(?:\.\d+)?)|\b(zero|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|soixante|cent)\b/g;
+    let m;
+    while((m = regex.exec(normalise)) !== null){
+        trouves.push(m[1] !== undefined ? parseFloat(m[1]) : NOMBRES_VOCAUX[m[2]]);
+    }
+    return trouves;
+}
+
+function dicteeQuantites(){
+    if(estIPhone){
+        document.getElementById("paquets").focus();
+        statutVocal("🎤 Dicte les paquets avec le micro du clavier, puis les pièces.", "statutQuantites");
+        return;
+    }
+    ecouterUnePhrase((texte) => {
+        const bas = texte.toLowerCase();
+        const nombres = nombresDictes(texte);
+        if(!nombres.length){
+            statutVocal("🎤 Aucun nombre entendu dans « " + texte + " ». Exemple : « 3 paquets 12 pièces ».", "statutQuantites");
+            return;
+        }
+        let paquets = null, pieces = null;
+        const posPaquets = bas.search(/paquet/);
+        const posPieces = bas.search(/pi[eè]ce|unit/);
+        if(posPaquets >= 0 && posPieces >= 0 && nombres.length >= 2){
+            if(posPaquets < posPieces){ paquets = nombres[0]; pieces = nombres[1]; }
+            else { pieces = nombres[0]; paquets = nombres[1]; }
+        } else if(posPieces >= 0 && posPaquets < 0){
+            pieces = nombres[0];
+        } else {
+            paquets = nombres[0];
+            if(nombres.length >= 2) pieces = nombres[1];
+        }
+        if(paquets !== null) document.getElementById("paquets").value = paquets;
+        if(pieces !== null) document.getElementById("pieces").value = pieces;
+        statutVocal("🎤 « " + texte + " » → vérifie puis Valider.", "statutQuantites");
+    }, "statutQuantites");
+}
